@@ -36,6 +36,18 @@ TRANSFER_LINK_LABEL = "Связать с операцией"
 TRANSFER_MANUAL_LABEL = "Это перевод"
 TRANSFER_EMPTY_HINT = "Совпадений нет — операция останется внешним поступлением/выводом."
 TRANSFER_WINDOW_DAYS = 7
+TRANSFER_SECTION_SUGGESTED = "Предполагаемые"
+TRANSFER_SECTION_ALL = "Все операции ±7 дней"
+TRANSFER_AMOUNT_LABEL = "Сумма на счёте"
+TRANSFER_DIFF_TEMPLATE = "Разница: {diff:.2f} %"
+TRANSFER_DIFF_WARNING = "Разница {diff:.2f} % — комиссия спишется со стороны OKX"
+TRANSFER_INVALID_AMOUNT = "Введите сумму больше нуля"
+TRANSFER_TOLERANCE_PERCENT = 5.0
+
+
+def _format_amount(value: float) -> str:
+    text = f"{float(value):.8f}".rstrip("0").rstrip(".")
+    return text or "0"
 
 
 class OperationsView(TransactionsView):
@@ -328,43 +340,146 @@ class OperationsView(TransactionsView):
         title = tx.get("category") or tx.get("description") or "Операция"
         return f"{str(tx.get('date') or '')[:10]} · {title} · {total:+.2f}"
 
+    @staticmethod
+    def _positive(value, fallback: float = 0.0) -> float:
+        try:
+            number = abs(float(value))
+        except (TypeError, ValueError):
+            return fallback
+        return number if number > 0 else fallback
+
+    def _transfer_options(self, tx: dict, suggestion: dict) -> list[dict]:
+        """Кандидаты сервера («Предполагаемые») и все операции ±7 дней, без дублей."""
+        options: list[dict] = []
+        seen: set[int] = set()
+        for candidate in suggestion.get("candidates") or []:
+            candidate_id = candidate.get("id")
+            if not isinstance(candidate_id, int) or candidate_id in seen:
+                continue
+            amount_base = self._positive(candidate.get("amount"))
+            quantity = self._positive(candidate.get("quantity"), amount_base)
+            options.append(
+                {
+                    "id": candidate_id,
+                    "section": TRANSFER_SECTION_SUGGESTED,
+                    "label": (
+                        f"{candidate.get('account_name', '')} · {str(candidate.get('date', ''))[:10]} · "
+                        f"{candidate.get('amount', '')} ({candidate.get('diff_percent', '')} %)"
+                    ),
+                    "quantity": quantity,
+                    "base": amount_base,
+                }
+            )
+            seen.add(candidate_id)
+        for item in self._manual_operations(tx):
+            if item.get("id") in seen:
+                continue
+            entries = item.get("entries") or []
+            entry = entries[0] if entries else {}
+            quantity = self._positive(entry.get("quantity"), self._positive(entry.get("amount")))
+            base = abs(sum(float(value.get("amount", 0) or 0) for value in entries))
+            options.append(
+                {
+                    "id": item["id"],
+                    "section": TRANSFER_SECTION_ALL,
+                    "label": self._operation_label(item),
+                    "quantity": quantity,
+                    "base": base,
+                }
+            )
+        return options
+
+    @staticmethod
+    def _transfer_rows(options: list[dict]) -> list[ft.Control]:
+        """Секции «Предполагаемые» и «Все операции ±7 дней» с радиокнопками."""
+        rows: list[ft.Control] = []
+        for section in (TRANSFER_SECTION_SUGGESTED, TRANSFER_SECTION_ALL):
+            group = [option for option in options if option["section"] == section]
+            if not group:
+                continue
+            rows.append(ft.Text(section, size=12, weight=ft.FontWeight.W_600))
+            rows.extend(ft.Radio(value=str(option["id"]), label=option["label"]) for option in group)
+        if not options:
+            rows.append(ft.Text(TRANSFER_EMPTY_HINT, size=12, color=ft.Colors.ON_SURFACE_VARIANT))
+        return rows
+
     def _show_transfer_dialog(self, tx: dict, suggestion: dict | None = None) -> None:
-        """Подтверждение пары OKX ↔ карта: кандидаты или ручной выбор за ±7 дней."""
+        """Подтверждение пары OKX ↔ карта: сумма на счёте и обе секции кандидатов."""
         if not self._online():
             show_toast(self.page, "Нужен сервер")
             return
         suggestion = suggestion or {}
-        candidates = suggestion.get("candidates") or []
-        if candidates:
-            options = [
-                ft.Radio(
-                    value=str(candidate["id"]),
-                    label=(
-                        f"{candidate.get('account_name', '')} · {str(candidate.get('date', ''))[:10]} · "
-                        f"{candidate.get('amount', '')} ({candidate.get('diff_percent', '')} %)"
-                    ),
-                )
-                for candidate in candidates
-            ]
-        else:
-            options = [
-                ft.Radio(value=str(item["id"]), label=self._operation_label(item))
-                for item in self._manual_operations(tx)
-            ]
-        radio = ft.RadioGroup(content=ft.Column(options, spacing=4), value=options[0].value if options else None)
+        options = self._transfer_options(tx, suggestion)
+        by_id = {str(option["id"]): option for option in options}
+        okx_base = self._positive(suggestion.get("amount_base"))
+        radio = ft.RadioGroup(
+            content=ft.Column(self._transfer_rows(options), spacing=4), value=str(options[0]["id"]) if options else None
+        )
+
+        amount_field = ft.TextField(
+            label=TRANSFER_AMOUNT_LABEL,
+            value=_format_amount(options[0]["quantity"]) if options else "",
+            width=200,
+            keyboard_type=ft.KeyboardType.NUMBER,
+        )
+        diff_text = ft.Text("", size=12, color=ft.Colors.ON_SURFACE_VARIANT)
+        warning_text = ft.Text("", size=12, color=ft.Colors.ERROR, visible=False)
+
+        def selected() -> dict | None:
+            return by_id.get(str(radio.value or ""))
+
+        def parse_amount() -> float:
+            """Сумма из поля; некорректное значение — 0."""
+            try:
+                return float((amount_field.value or "").replace(",", "."))
+            except ValueError:
+                return 0.0
+
+        def refresh(_event=None) -> None:
+            option = selected()
+            if option is None:
+                warning_text.visible = False
+                diff_text.value = ""
+                self.page.update()
+                return
+            entered = abs(parse_amount())
+            entered_base = option["base"] * (entered / option["quantity"]) if option["quantity"] else entered
+            diff = abs(entered_base - okx_base) / okx_base * 100 if okx_base else 0.0
+            diff_text.value = TRANSFER_DIFF_TEMPLATE.format(diff=diff)
+            warning_text.value = TRANSFER_DIFF_WARNING.format(diff=diff) if diff > TRANSFER_TOLERANCE_PERCENT else ""
+            warning_text.visible = bool(warning_text.value)
+            self.page.update()
+
+        def on_radio(_event=None) -> None:
+            option = selected()
+            if option is not None:
+                amount_field.value = _format_amount(option["quantity"])
+            refresh()
+
+        radio.on_change = on_radio
+        amount_field.on_change = refresh
+
         controls: list[ft.Control] = [
             ft.Text(tx.get("description") or "OKX", size=14, weight=ft.FontWeight.W_600),
             ft.Text("Выберите операцию на счёте вне OKX:", size=12, color=ft.Colors.ON_SURFACE_VARIANT),
             radio,
+            amount_field,
+            diff_text,
+            warning_text,
         ]
-        if not candidates:
-            controls.append(ft.Text(TRANSFER_EMPTY_HINT, size=12, color=ft.Colors.ON_SURFACE_VARIANT))
 
         async def confirm(_event) -> None:
-            if not radio.value:
+            option = selected()
+            if option is None:
+                return
+            amount = parse_amount()
+            if amount <= 0:
+                warning_text.value = TRANSFER_INVALID_AMOUNT
+                warning_text.visible = True
+                self.page.update()
                 return
             try:
-                await asyncio.to_thread(self.api_client.link_okx_transfer, tx["id"], int(radio.value))
+                await asyncio.to_thread(self.api_client.link_okx_transfer, tx["id"], int(option["id"]), amount)
             except (ApiError, BackendUnreachableError, RestClientError) as exc:
                 self._show_error(f"Не удалось связать: {exc}")
                 return
@@ -372,6 +487,7 @@ class OperationsView(TransactionsView):
             invalidate_data()
             await self._load_data()
 
+        refresh()
         dialog = ft.AlertDialog(
             title=ft.Text("Связать перевод"),
             content=ft.Container(content=ft.Column(controls, spacing=8, tight=True), width=dialog_width(self)),
