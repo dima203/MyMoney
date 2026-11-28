@@ -15,12 +15,13 @@ ACCOUNTS = [
 ]
 
 
-def _tx(tx_id: int, day: str, amount: float, account: int = 1, category: str = "Еда") -> dict:
+def _tx(tx_id: int, day: str, amount: float, account: int = 1, category: str = "Еда", source: str = "") -> dict:
     return {
         "id": tx_id,
         "date": f"{day}T10:00:00",
         "description": f"Операция {tx_id}",
         "category": category,
+        "source": source,
         "entries": [{"account": account, "amount": amount, "unit_price": 1}],
     }
 
@@ -92,6 +93,13 @@ class TestFilterControls:
         buttons = [control for control in view._filter_bar.controls if isinstance(control, ft.IconButton)]
         assert [button.tooltip for button in buttons] == ["Экспорт CSV", "Импорт CSV"]
 
+    def test_source_filter_defaults_and_options(self):
+        view = _view()
+
+        assert view._filter_source.value == "all"
+        assert [option.key for option in view._filter_source.options] == ["all", "okx", "manual"]
+        assert view._filter_source.label == "Источник"
+
 
 class TestFiltersApply:
     def test_filter_by_account(self):
@@ -145,6 +153,56 @@ class TestFiltersApply:
         view._filter_type.value = "all"
         view._apply_filters()
 
+        assert len(_cards(view)) == 2
+
+    def test_filter_by_source_okx_and_manual(self):
+        view = _loaded(
+            [
+                _tx(1, "2026-10-01", -10.0, source="okx"),
+                _tx(2, "2026-10-02", -20.0),
+                _tx(3, "2026-10-03", -30.0, source="okx"),
+            ]
+        )
+        view._filter_source.value = "okx"
+        view._apply_filters()
+        assert [tx.get("id") for tx in view._get_filtered_transactions()] == [3, 1]
+
+        view._filter_source.value = "manual"
+        view._apply_filters()
+        assert [tx.get("id") for tx in view._get_filtered_transactions()] == [2]
+
+    def test_source_combines_with_period_and_type(self):
+        current_month = date.today().replace(day=1).isoformat()
+        view = _loaded(
+            [
+                _tx(1, current_month, -10.0, source="okx"),
+                _tx(2, current_month, 10.0, source="okx"),
+                _tx(3, "2020-01-01", -10.0, source="okx"),
+                _tx(4, current_month, -10.0),
+            ]
+        )
+        view._filter_source.value = "okx"
+        view._filter_period.value = "month"
+        view._filter_type.value = "expense"
+        view._apply_filters()
+
+        assert [tx.get("id") for tx in view._get_filtered_transactions()] == [1]
+
+    def test_reset_button_returns_all_filters(self):
+        view = _loaded([_tx(1, "2026-10-01", -10.0, source="okx"), _tx(2, "2026-10-02", -20.0)])
+        view._filter_source.value = "okx"
+        view._filter_type.value = "expense"
+        view._apply_filters()
+        assert view._reset_filters_button.visible is True
+
+        view._reset_filters()
+
+        assert view._filter_source.value == "all"
+        assert view._filter_type.value == "all"
+        assert view._filter_period.value == "all"
+        assert view._filter_account.value == "all"
+        assert view._filter_category.value == "Все"
+        assert view._reset_filters_button.visible is False
         assert len(_cards(view)) == 2
 
     def test_fab_spacer_is_last(self):

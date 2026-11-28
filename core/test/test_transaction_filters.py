@@ -12,11 +12,13 @@ from core.transaction_filters import (
 TODAY = date(2026, 10, 30)
 
 
-def _tx(date_str: str, amount: float, account: int = 1, category: str = "Еда", second: dict | None = None) -> dict:
+def _tx(
+    date_str: str, amount: float, account: int = 1, category: str = "Еда", second: dict | None = None, source: str = ""
+) -> dict:
     entries = [{"account": account, "amount": amount}]
     if second is not None:
         entries.append(second)
-    return {"date": f"{date_str}T10:00:00", "entries": entries, "category": category}
+    return {"date": f"{date_str}T10:00:00", "entries": entries, "category": category, "source": source}
 
 
 class TestTxHelpers:
@@ -90,12 +92,38 @@ class TestFilterTransactions:
         rows = [_tx("2026-10-01", -10.0)]
         assert filter_transactions(rows, account_id="abc", today=TODAY) == rows
 
+    def test_source_okx_and_manual(self):
+        rows = [
+            _tx("2026-10-01", -10.0, source="okx"),
+            _tx("2026-10-02", -20.0),
+            _tx("2026-10-03", -30.0, source="okx"),
+        ]
+        assert [tx["date"][:10] for tx in filter_transactions(rows, source="okx", today=TODAY)] == [
+            "2026-10-01",
+            "2026-10-03",
+        ]
+        assert [tx["date"][:10] for tx in filter_transactions(rows, source="manual", today=TODAY)] == ["2026-10-02"]
+        assert filter_transactions(rows, source="all", today=TODAY) == rows
+
+    def test_source_combines_with_account_and_type(self):
+        rows = [
+            _tx("2026-10-01", -10.0, account=1, source="okx"),
+            _tx("2026-10-02", -10.0, account=2, source="okx"),
+            _tx("2026-10-03", 10.0, account=1, source="okx"),
+            _tx("2026-10-04", -10.0, account=1),
+        ]
+        result = filter_transactions(rows, source="okx", account_id=1, tx_type="expense", today=TODAY)
+        assert [tx["date"][:10] for tx in result] == ["2026-10-01"]
+
     def test_active_filters(self):
         assert has_active_filters() is False
         assert has_active_filters(period="month") is True
         assert has_active_filters(account_id=2) is True
         assert has_active_filters(tx_type="income") is True
         assert has_active_filters(category="Еда") is True
+        assert has_active_filters(source="okx") is True
+        assert has_active_filters(source="manual") is True
+        assert has_active_filters(source="all") is False
 
 
 def test_filter_uses_today_default(monkeypatch):
