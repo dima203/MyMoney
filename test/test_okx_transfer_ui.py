@@ -13,9 +13,10 @@ from application.fx_rates import FxRateStore
 from application.view.operations_view import (
     TRANSFER_BADGE_HINT,
     TRANSFER_BADGE_MANUAL,
-    TRANSFER_EMPTY_HINT,
     TRANSFER_LINK_LABEL,
     TRANSFER_MANUAL_LABEL,
+    TRANSFER_SECTION_ALL,
+    TRANSFER_SECTION_SUGGESTED,
     OperationsView,
 )
 
@@ -53,6 +54,7 @@ SUGGESTION = {
             "id": 11,
             "date": "2026-11-03T09:00:00",
             "amount": "-100.00",
+            "quantity": "100.00",
             "account": 1,
             "account_name": "Карта",
             "diff_percent": "0.00",
@@ -181,9 +183,59 @@ class TestTransferDialog:
         dialog.actions[1].on_click(None)
         asyncio.run(scheduled[0])
 
-        view.api_client.link_okx_transfer.assert_called_once_with(10, 11)
+        view.api_client.link_okx_transfer.assert_called_once_with(10, 11, 100.0)
         page.pop_dialog.assert_called_once()
         view._load_data.assert_awaited_once()
+
+    def test_dialog_prefills_amount_and_warns_on_commission(self, monkeypatch):
+        view = _view()
+        page = self._page(monkeypatch, view)
+        asyncio.run(view._load_data())
+
+        view._show_transfer_dialog(OKX_TX, {**SUGGESTION, "candidates": []})
+
+        dialog = page.show_dialog.call_args.args[0]
+        amount = next(
+            control
+            for control in _walk(dialog)
+            if isinstance(control, ft.TextField) and control.label == "Сумма на счёте"
+        )
+        warning = next(
+            control for control in _walk(dialog) if isinstance(control, ft.Text) and "Разница" in str(control.value)
+        )
+        assert amount.value == "320"
+        assert warning.visible is True
+        assert "220.00" in warning.value
+
+    def test_dialog_orders_sections_and_deduplicates(self, monkeypatch):
+        second = {**CARD_TX, "id": 12, "date": "2026-11-02T09:00:00", "entries": [{"account": 1, "amount": -90.0}]}
+        view = _view(transactions=[OKX_TX, CARD_TX, second])
+        page = self._page(monkeypatch, view)
+        asyncio.run(view._load_data())
+
+        view._show_transfer_dialog(OKX_TX, SUGGESTION)
+
+        dialog = page.show_dialog.call_args.args[0]
+        texts = _texts(dialog)
+        assert texts.index(TRANSFER_SECTION_SUGGESTED) < texts.index(TRANSFER_SECTION_ALL)
+        assert [radio.value for radio in _walk(dialog) if isinstance(radio, ft.Radio)] == ["11", "12"]
+
+    def test_manual_amount_is_sent_to_server(self, monkeypatch):
+        view = _view()
+        page = self._page(monkeypatch, view)
+        asyncio.run(view._load_data())
+        view._load_data = AsyncMock()
+        scheduled: list = []
+        monkeypatch.setattr(
+            "application.view.operations_view.asyncio.create_task",
+            lambda coro: scheduled.append(coro) or MagicMock(),
+        )
+
+        view._show_transfer_dialog(OKX_TX, {**SUGGESTION, "candidates": []})
+        page.show_dialog.call_args.args[0].actions[1].on_click(None)
+        asyncio.run(scheduled[0])
+
+        view.api_client.link_okx_transfer.assert_called_once_with(10, 11, 320.0)
 
     def test_dialog_empty_candidates_shows_hint_and_manual_window(self, monkeypatch):
         view = _view()
@@ -193,7 +245,7 @@ class TestTransferDialog:
         view._show_transfer_dialog(OKX_TX, {**SUGGESTION, "candidates": []})
 
         dialog = page.show_dialog.call_args.args[0]
-        assert TRANSFER_EMPTY_HINT in _texts(dialog)
+        assert TRANSFER_SECTION_ALL in _texts(dialog)
         radios = [control for control in _walk(dialog) if isinstance(control, ft.Radio)]
         assert [radio.value for radio in radios] == ["11"]
 

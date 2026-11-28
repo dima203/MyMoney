@@ -61,12 +61,11 @@ class RestClient(BaseRestClient):
     def list_okx_transfer_suggestions(self) -> dict:
         return self._request("GET", "/api/v1/okx/transfers/suggestions/")
 
-    def link_okx_transfer(self, okx_transaction: int, candidate: int) -> dict:
-        return self._request(
-            "POST",
-            "/api/v1/okx/transfers/link/",
-            json={"okx_transaction": okx_transaction, "candidate": candidate},
-        )
+    def link_okx_transfer(self, okx_transaction: int, candidate: int, amount: float | None = None) -> dict:
+        payload = {"okx_transaction": okx_transaction, "candidate": candidate}
+        if amount is not None:
+            payload["amount"] = amount
+        return self._request("POST", "/api/v1/okx/transfers/link/", json=payload)
 
     def list_planned_transactions(self, **params) -> list:
         return self._request("GET", "/api/v1/interactions/planned-transactions/", params=params)
