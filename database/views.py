@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -8,6 +9,8 @@ from pathlib import Path
 from MySpaceShared.database.json_base import JSONBase
 from MySpaceShared.database.pending_store import PendingStore
 from MySpaceShared.database.server_base import ServerBase
+
+logger = logging.getLogger(__name__)
 
 
 class OfflineView:
@@ -77,8 +80,16 @@ class OfflineView:
         self._write_cache(cached)
 
     def sync_pending(self) -> dict[int, int]:
-        remap = self._pending.sync(self._pending_registry)
-        return remap.get(self._entity_name, {})
+        report = self._pending.sync(self._pending_registry)
+        rejected = getattr(report, "rejected", [])
+        if rejected:
+            logger.warning(
+                "Sync %s: rejected %d op(s): %s",
+                self._entity_name,
+                len(rejected),
+                rejected,
+            )
+        return report.get(self._entity_name, {})
 
     def _save_cache(self, data: list[dict]) -> None:
         self._write_cache(data)
