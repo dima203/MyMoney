@@ -209,6 +209,22 @@ def test_delete_transaction():
     assert deleted["ok"]
 
 
+def test_restore_transaction_posts_to_restore():
+    """2.187a: восстановление мягко удалённой операции."""
+    seen = {}
+
+    def handler(request):
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        return _ok_json({"id": 4, "description": "Покупка"})
+
+    client, _ = _client(handler)
+    result = client.restore_transaction(4)
+
+    assert seen == {"method": "POST", "path": "/api/v1/transactions/4/restore/"}
+    assert result["id"] == 4
+
+
 # ------------------------------------------------------------------ errors
 
 

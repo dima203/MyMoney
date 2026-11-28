@@ -58,6 +58,10 @@ class RestClient(BaseRestClient):
     def delete_transaction(self, tx_id: int) -> None:
         self._request("DELETE", f"/api/v1/transactions/{tx_id}/")
 
+    def restore_transaction(self, tx_id: int) -> dict:
+        """2.187a: вернуть мягко удалённую операцию (идемпотентно)."""
+        return self._request("POST", f"/api/v1/transactions/{tx_id}/restore/")
+
     def list_okx_transfer_suggestions(self) -> dict:
         return self._request("GET", "/api/v1/okx/transfers/suggestions/")
 
