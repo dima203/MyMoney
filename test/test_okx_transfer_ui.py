@@ -10,6 +10,7 @@ import pytest
 from application.api import RestClientError
 from application.components.transaction_card import TransactionCard
 from application.fx_rates import FxRateStore
+from application.view import operations_view as operations_module
 from application.view.operations_view import (
     TRANSFER_BADGE_HINT,
     TRANSFER_BADGE_MANUAL,
@@ -81,6 +82,7 @@ def _view(*, transactions=None, suggestions=None, online=True, mode="actual"):
     api_client.get_prices.return_value = []
     api_client.get_fx_rates.return_value = []
     api_client.list_okx_transfer_suggestions.return_value = suggestions or {"items": [], "unmatched": []}
+    api_client.link_okx_transfer.return_value = {"linked": True, "undo_token": "tok"}
     view = OperationsView(
         route="/operations",
         api_client=api_client,
@@ -288,3 +290,68 @@ class TestTransferDialog:
 
         view._show_error.assert_called_once()
         page.pop_dialog.assert_not_called()
+
+    def _confirm_link(self, monkeypatch, view, page) -> list:
+        scheduled: list = []
+        monkeypatch.setattr(
+            "application.view.operations_view.asyncio.create_task",
+            lambda coro: scheduled.append(coro) or MagicMock(),
+        )
+        view._show_transfer_dialog(OKX_TX, SUGGESTION)
+        page.show_dialog.call_args.args[0].actions[1].on_click(None)
+        asyncio.run(scheduled[0])
+        return scheduled
+
+    def _snacks(self, monkeypatch) -> list:
+        snacks: list[tuple] = []
+        monkeypatch.setattr(
+            operations_module,
+            "show_toast_action",
+            lambda page, message, label, on_action, duration=8000: snacks.append((message, label, on_action, duration)),
+        )
+        return snacks
+
+    def _start_undo(self, monkeypatch, view, page) -> list:
+        snacks = self._snacks(monkeypatch)
+        self._confirm_link(monkeypatch, view, page)
+        view._load_data = AsyncMock()
+        page.run_task = lambda handler, *args: asyncio.run(handler(*args))
+        return snacks
+
+    def test_link_shows_undo_snackbar_for_ten_seconds(self, monkeypatch):
+        view = _view()
+        page = self._page(monkeypatch, view)
+        snacks = self._snacks(monkeypatch)
+
+        self._confirm_link(monkeypatch, view, page)
+
+        assert snacks[0][0] == "Связывание сохранено"
+        assert snacks[0][1] == "Отменить"
+        assert snacks[0][3] == 10_000
+        assert view._last_undo_token == "tok"
+
+    def test_undo_action_calls_api_and_reloads(self, monkeypatch):
+        view = _view()
+        page = self._page(monkeypatch, view)
+
+        snacks = self._start_undo(monkeypatch, view, page)
+        page.show_dialog.reset_mock()
+
+        snacks[0][2]()
+
+        view.api_client.undo_okx_transfer.assert_called_once_with("tok")
+        view._load_data.assert_awaited_once()
+        assert view._last_undo_token == ""
+
+    def test_undo_error_is_shown(self, monkeypatch):
+        view = _view()
+        page = self._page(monkeypatch, view)
+
+        snacks = self._start_undo(monkeypatch, view, page)
+        view._show_error = MagicMock()
+        view.api_client.undo_okx_transfer.side_effect = RestClientError("boom")
+
+        snacks[0][2]()
+
+        view._show_error.assert_called_once()
+        view._load_data.assert_not_awaited()

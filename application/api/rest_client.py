@@ -67,6 +67,10 @@ class RestClient(BaseRestClient):
             payload["amount"] = amount
         return self._request("POST", "/api/v1/okx/transfers/link/", json=payload)
 
+    def undo_okx_transfer(self, token: str) -> dict:
+        """Отменить последнее связывание по подписанному токену (2.143b)."""
+        return self._request("POST", "/api/v1/okx/transfers/undo/", json={"token": token})
+
     def list_planned_transactions(self, **params) -> list:
         return self._request("GET", "/api/v1/interactions/planned-transactions/", params=params)
 
