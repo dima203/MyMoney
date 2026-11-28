@@ -32,7 +32,8 @@ class OfflineView:
 
     def get_all(self) -> list[dict]:
         server_data = self._server.load()
-        if server_data:
+        if self._server.is_online:
+            # Успешный ответ — истина, даже пустой: кэш перезаписывается пустым (2.203).
             self._save_cache(server_data)
             return server_data
         return self._cache.load()

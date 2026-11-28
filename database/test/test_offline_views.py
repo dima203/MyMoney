@@ -79,6 +79,26 @@ class TestResourceView:
         assert result == []
         assert view.is_online is False
 
+    def test_empty_online_overwrites_cache(self, tmp_data_dir, mock_rest_client):
+        cache_path = Path(tmp_data_dir) / "resources.json"
+        cache_path.write_text(json.dumps([{"id": 9, "name": "Старое"}]), encoding="utf-8")
+        mock_rest_client.list_resources.return_value = []
+
+        view = ResourceView(mock_rest_client, tmp_data_dir)
+
+        assert view.get_all() == []
+        assert json.loads(cache_path.read_text(encoding="utf-8")) == []
+
+    def test_offline_returns_cached_rows(self, tmp_data_dir, mock_rest_client):
+        cache_path = Path(tmp_data_dir) / "resources.json"
+        cache_path.write_text(json.dumps([{"id": 9, "name": "Из кэша"}]), encoding="utf-8")
+        mock_rest_client.list_resources.side_effect = Exception("offline")
+
+        view = ResourceView(mock_rest_client, tmp_data_dir)
+
+        assert view.get_all() == [{"id": 9, "name": "Из кэша"}]
+        assert view.is_online is False
+
     def test_add_online(self, tmp_data_dir, mock_rest_client):
         view = ResourceView(mock_rest_client, tmp_data_dir)
         pk = view.add({"name": "EUR", "ticker": "EUR"})
