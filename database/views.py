@@ -71,13 +71,28 @@ class OfflineView:
                 break
         self._write_cache(cached)
 
+    def _purge_cached(self, pk: int | str) -> list[dict]:
+        """Кэш без записи pk."""
+        cached = self._cache.load()
+        return [item for item in cached if item.get("id") != pk and item.get("pk") != pk]
+
     def delete(self, pk: int | str) -> None:
         self._server.delete(pk)
         if not self._server.is_online:
             self._pending.add("delete", self._entity_name, pk, {"id": pk})
-        cached = self._cache.load()
-        cached = [item for item in cached if item.get("id") != pk and item.get("pk") != pk]
+        self._write_cache(self._purge_cached(pk))
+
+    def restore(self, pk: int | str) -> dict:
+        """2.187a: вернуть мягко удалённую запись и обновить кэш."""
+        restore_fn = getattr(self._rest_client, f"restore_{self._entity_name}", None)
+        if restore_fn is None:
+            raise AttributeError(f"restore_{self._entity_name} is not supported")
+        item = restore_fn(pk)
+        cached = self._purge_cached(pk)
+        if isinstance(item, dict):
+            cached.append(item)
         self._write_cache(cached)
+        return item if isinstance(item, dict) else {}
 
     def sync_pending(self) -> dict[int, int]:
         report = self._pending.sync(self._pending_registry)

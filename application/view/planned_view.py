@@ -20,6 +20,7 @@ from application.view.planned_sections import (
     filter_cross_app_budgets,
     load_cross_app_budgets,
 )
+from application.view.undo_delete import UNDO_SECONDS, UndoDeleteMixin
 from core.recurrence import RecurrenceRule
 
 from MySpaceShared.components.confirm_dialog import ConfirmDialog
@@ -32,7 +33,7 @@ from MySpaceShared.components.section_header import SectionHeader
 BUDGETS_SECTION_TITLE = "Запланировано из задач/событий"
 
 
-class PlannedView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
+class PlannedView(AmountCurrencyMixin, CategoryActionsMixin, UndoDeleteMixin, BaseView):
     def __init__(self, route: str, api_client, transaction_view=None, account_view=None, connection_banner=None):
         self.api_client = api_client
         self._transaction_view = transaction_view
@@ -455,6 +456,7 @@ class PlannedView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
                     await asyncio.to_thread(self.api_client.delete_transaction, tx["id"])
                 self.page.pop_dialog()
                 await self._load_data()
+                self._show_undo_toast(tx)
             except (ApiError, BackendUnreachableError) as exc:
                 e.control.disabled = False
                 e.control.content = "Удалить"
@@ -466,9 +468,17 @@ class PlannedView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
         desc = tx.get("description", "") or "Без описания"
         ConfirmDialog(
             title="Удалить план?",
-            message=f'Удалить "{desc}"?',
+            message=f'Удалить "{desc}"? Это действие можно отменить в течение {UNDO_SECONDS // 1000} секунд.',
             on_confirm=lambda e: asyncio.create_task(delete(e)),
         ).show(self.page)
+
+    async def _restore_transaction(self, tx: dict) -> None:
+        """2.187a: вернуть мягко удалённую операцию через офлайн-слой или API."""
+        if self._transaction_view:
+            await asyncio.to_thread(self._transaction_view.restore, tx["id"])
+        else:
+            await asyncio.to_thread(self.api_client.restore_transaction, tx["id"])
+        await self._load_data()
 
 
 __all__ = ["PlannedView", "filter_cross_app_budgets"]

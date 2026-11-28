@@ -25,6 +25,7 @@ from application.view.amount_currency import AmountCurrencyMixin
 from application.view.category_actions import CategoryActionsMixin
 from application.view.dialogs import dialog_width, full_width, half_width
 from application.view.stale_cache import build_stale_banner, payload_changed
+from application.view.undo_delete import UNDO_SECONDS, UndoDeleteMixin
 from core.category_suggest import suggest_category
 from core.csv_export import transactions_csv
 from core.csv_import import Statement, parse_csv
@@ -110,7 +111,7 @@ def day_group_index(offsets: list[float], pixels: float) -> int:
     return index
 
 
-class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
+class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, UndoDeleteMixin, BaseView):
     def __init__(self, route: str, api_client, transaction_view=None, account_view=None, connection_banner=None):
         self.api_client = api_client
         self._transaction_view = transaction_view
@@ -343,6 +344,15 @@ class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
             await asyncio.to_thread(self._transaction_view.delete, tx["id"])
         else:
             await asyncio.to_thread(self.api_client.delete_transaction, tx["id"])
+
+    async def _restore_transaction(self, tx: dict) -> None:
+        """2.187a: вернуть мягко удалённую операцию и обновить список."""
+        if self._transaction_view:
+            await asyncio.to_thread(self._transaction_view.restore, tx["id"])
+        else:
+            await asyncio.to_thread(self.api_client.restore_transaction, tx["id"])
+        invalidate_data()
+        await self._load_data()
 
     def _collect_categories(self):
         cats = set()
@@ -848,6 +858,7 @@ class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
                 self.page.pop_dialog()
                 invalidate_data()
                 await self._load_data()
+                self._show_undo_toast(tx)
             except (ApiError, BackendUnreachableError) as exc:
                 e.control.disabled = False
                 e.control.content = "Удалить"
@@ -857,6 +868,6 @@ class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
         desc = tx.get("description", "") or "Без описания"
         ConfirmDialog(
             title="Удалить транзакцию?",
-            message=f'Удалить "{desc}"? Это действие необратимо.',
+            message=f'Удалить "{desc}"? Это действие можно отменить в течение {UNDO_SECONDS // 1000} секунд.',
             on_confirm=lambda e: asyncio.create_task(delete(e)),
         ).show(self.page)

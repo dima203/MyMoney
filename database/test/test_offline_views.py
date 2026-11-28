@@ -218,6 +218,38 @@ class TestTransactionView:
         assert len(pending) == 1
         assert pending[0]["entity"] == "transaction"
 
+    def test_restore_returns_record_to_cache(self, tmp_data_dir, mock_rest_client):
+        """2.187a: отмена удаления возвращает операцию в локальный кэш."""
+        mock_rest_client.restore_transaction.return_value = {
+            "id": 1,
+            "date": "2024-01-01T00:00:00",
+            "entries": [],
+            "is_planned": False,
+        }
+        view = TransactionView(mock_rest_client, tmp_data_dir)
+        view.get_all()
+        view.delete(1)
+        assert view._cache.load() == []
+
+        restored = view.restore(1)
+
+        mock_rest_client.restore_transaction.assert_called_once_with(1)
+        assert restored["id"] == 1
+        assert [row["id"] for row in view._cache.load()] == [1]
+
+    def test_restore_requires_supported_entity(self, tmp_data_dir):
+        class Client:
+            pass
+
+        view = OfflineView(
+            entity_name="widget",
+            rest_client=Client(),
+            cache_path=os.path.join(tmp_data_dir, "cache.json"),
+            pending_path=os.path.join(tmp_data_dir, "pending.json"),
+        )
+        with pytest.raises(AttributeError):
+            view.restore(1)
+
 
 class TestSyncPending:
     def test_sync_pending_replays_operations(self, tmp_data_dir, mock_rest_client):
