@@ -24,6 +24,7 @@ from core.transaction_filters import ALL_CATEGORY, filter_transactions
 from MySpaceShared.components.confirm_dialog import ConfirmDialog
 from MySpaceShared.components.empty_state import EmptyState
 from MySpaceShared.components.section_header import SectionHeader
+from MySpaceShared.components.toast import show_toast_action
 
 MODE_ACTUAL = "actual"
 MODE_PLANNED = "planned"
@@ -43,6 +44,11 @@ TRANSFER_DIFF_TEMPLATE = "Разница: {diff:.2f} %"
 TRANSFER_DIFF_WARNING = "Разница {diff:.2f} % — комиссия спишется со стороны OKX"
 TRANSFER_INVALID_AMOUNT = "Введите сумму больше нуля"
 TRANSFER_TOLERANCE_PERCENT = 5.0
+TRANSFER_LINKED = "Связывание сохранено"
+TRANSFER_UNDO_LABEL = "Отменить"
+TRANSFER_UNDO_MS = 10_000
+TRANSFER_UNDONE = "Связывание отменено"
+TRANSFER_UNDO_FAILED = "Не удалось отменить связывание"
 
 
 def _format_amount(value: float) -> str:
@@ -71,6 +77,7 @@ class OperationsView(TransactionsView):
         self._fx_rows: list[dict] = []
         self._fx_store = fx_store or FxRateStore()
         self._transfer_suggestions: dict[int, dict] = {}
+        self._last_undo_token = ""
         super().__init__(
             route=route,
             api_client=api_client,
@@ -479,13 +486,22 @@ class OperationsView(TransactionsView):
                 self.page.update()
                 return
             try:
-                await asyncio.to_thread(self.api_client.link_okx_transfer, tx["id"], int(option["id"]), amount)
+                result = await asyncio.to_thread(self.api_client.link_okx_transfer, tx["id"], int(option["id"]), amount)
             except (ApiError, BackendUnreachableError, RestClientError) as exc:
                 self._show_error(f"Не удалось связать: {exc}")
                 return
             self.page.pop_dialog()
+            self._last_undo_token = str((result or {}).get("undo_token") or "")
             invalidate_data()
             await self._load_data()
+            if self._last_undo_token:
+                show_toast_action(
+                    self.page,
+                    TRANSFER_LINKED,
+                    TRANSFER_UNDO_LABEL,
+                    lambda: self.page.run_task(self._undo_last_link),
+                    duration=TRANSFER_UNDO_MS,
+                )
 
         refresh()
         dialog = ft.AlertDialog(
@@ -502,6 +518,21 @@ class OperationsView(TransactionsView):
             actions_alignment=ft.MainAxisAlignment.END,
         )
         self.page.show_dialog(dialog)
+
+    async def _undo_last_link(self) -> None:
+        """Отмена последнего связывания по токену (2.143b)."""
+        token = self._last_undo_token
+        if not token:
+            return
+        self._last_undo_token = ""
+        try:
+            await asyncio.to_thread(self.api_client.undo_okx_transfer, token)
+        except (ApiError, BackendUnreachableError, RestClientError) as exc:
+            self._show_error(f"{TRANSFER_UNDO_FAILED}: {exc}")
+            return
+        show_toast(self.page, TRANSFER_UNDONE)
+        invalidate_data()
+        await self._load_data()
 
     def _fetch_fx(self) -> tuple[str | None, list, list]:
         """База профиля, цены крипты и фиатные курсы для итогов (сеть — вне event loop)."""
