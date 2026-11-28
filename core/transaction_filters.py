@@ -19,8 +19,16 @@ TYPE_OPTIONS: tuple[tuple[str, str], ...] = (
     ("transfer", "Перевод"),
 )
 
+SOURCE_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("all", "Все"),
+    ("okx", "OKX"),
+    ("manual", "Вручную"),
+)
+
 ALL_CATEGORY = "Все"
 ALL_VALUE = "all"
+SOURCE_OKX = "okx"
+SOURCE_MANUAL = "manual"
 
 
 def tx_date(tx: dict) -> date | None:
@@ -85,9 +93,10 @@ def filter_transactions(
     account_id: int | str | None = None,
     tx_type: str = "all",
     category: str = ALL_CATEGORY,
+    source: str = "all",
     today: date | None = None,
 ) -> list[dict]:
-    """Отфильтровать операции: период, счёт, тип и категория (пустые — без фильтра)."""
+    """Отфильтровать операции: период, счёт, тип, категория и источник (пустые — без фильтра)."""
     current = today or datetime.now().date()
     account = None
     if account_id not in (None, "", ALL_VALUE, ALL_CATEGORY):
@@ -96,6 +105,7 @@ def filter_transactions(
         except (TypeError, ValueError):
             account = None
     wanted_category = "" if category in ("", ALL_CATEGORY) else str(category)
+    wanted_source = source if source in (SOURCE_OKX, SOURCE_MANUAL) else ""
     result = []
     for tx in rows:
         if not in_period(tx_date(tx), period, current):
@@ -106,6 +116,10 @@ def filter_transactions(
             continue
         if wanted_category and str(tx.get("category") or "") != wanted_category:
             continue
+        if wanted_source:
+            is_okx = str(tx.get("source") or "") == SOURCE_OKX
+            if is_okx != (wanted_source == SOURCE_OKX):
+                continue
         result.append(tx)
     return result
 
@@ -116,6 +130,7 @@ def has_active_filters(
     account_id: int | str | None = None,
     tx_type: str = "all",
     category: str = ALL_CATEGORY,
+    source: str = "all",
 ) -> bool:
     account_active = False
     if account_id not in (None, "", ALL_VALUE, ALL_CATEGORY):
@@ -129,6 +144,7 @@ def has_active_filters(
         or account_active
         or tx_type not in ("", ALL_VALUE)
         or category not in ("", ALL_CATEGORY)
+        or source in (SOURCE_OKX, SOURCE_MANUAL)
     )
 
 
@@ -136,6 +152,9 @@ __all__ = [
     "ALL_CATEGORY",
     "ALL_VALUE",
     "PERIOD_OPTIONS",
+    "SOURCE_MANUAL",
+    "SOURCE_OKX",
+    "SOURCE_OPTIONS",
     "TYPE_OPTIONS",
     "filter_transactions",
     "has_active_filters",

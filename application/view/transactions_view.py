@@ -31,6 +31,7 @@ from core.csv_import import Statement, parse_csv
 from core.transaction_filters import (
     ALL_CATEGORY,
     PERIOD_OPTIONS,
+    SOURCE_OPTIONS,
     TYPE_OPTIONS,
     filter_transactions,
     has_active_filters,
@@ -177,7 +178,20 @@ class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
             border=ft.OutlineInputBorder(border_radius=8),
             on_select=self._apply_filters,
         )
-        for field in (self._filter_period, self._filter_account, self._filter_type, self._filter_category):
+        self._filter_source = ft.Dropdown(
+            label="Источник",
+            options=list(starmap(ft.dropdown.Option, SOURCE_OPTIONS)),
+            value="all",
+            border=ft.OutlineInputBorder(border_radius=8),
+            on_select=self._apply_filters,
+        )
+        for field in (
+            self._filter_period,
+            self._filter_account,
+            self._filter_type,
+            self._filter_category,
+            self._filter_source,
+        ):
             field.col = {"xs": 12, "sm": 6, "md": 3}
         self._filters_row = ft.ResponsiveRow(
             controls=[
@@ -185,14 +199,21 @@ class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
                 self._filter_account,
                 self._filter_type,
                 self._filter_category,
+                self._filter_source,
                 self._show_snapshots,
             ],
             spacing=8,
             run_spacing=8,
             columns=12,
         )
+        self._reset_filters_button = ft.TextButton(
+            "Сбросить фильтры",
+            visible=False,
+            on_click=self._reset_filters,
+        )
         self._filter_bar = ft.Row(
             controls=[
+                self._reset_filters_button,
                 ft.Container(expand=True),
                 ft.IconButton(
                     ft.Icons.DOWNLOAD_OUTLINED,
@@ -339,6 +360,7 @@ class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
         self._filter_account.options = account_options
 
     def _apply_filters(self, e=None):
+        self._reset_filters_button.visible = self._has_active_filters()
         self._rebuild_list()
 
     def _show_error(self, message: str) -> None:
@@ -403,27 +425,35 @@ class TransactionsView(AmountCurrencyMixin, CategoryActionsMixin, BaseView):
         """Функция записи операции: офлайн-слой, если он есть, иначе прямой API."""
         return self._transaction_view.add if self._transaction_view else self.api_client.create_transaction
 
+    def _filter_kwargs(self) -> dict:
+        """Текущие значения фильтров в виде kwargs для filter_transactions/has_active_filters."""
+        return {
+            "period": self._filter_period.value or "all",
+            "account_id": self._filter_account.value,
+            "tx_type": self._filter_type.value or "all",
+            "category": self._filter_category.value or ALL_CATEGORY,
+            "source": self._filter_source.value or "all",
+        }
+
     def _get_filtered_transactions(self) -> list[dict]:
         filtered = self._transactions
         if not self._show_snapshots.value:
             filtered = [tx for tx in filtered if not is_read_only_transaction(tx)]
-        filtered = filter_transactions(
-            filtered,
-            period=self._filter_period.value or "all",
-            account_id=self._filter_account.value,
-            tx_type=self._filter_type.value or "all",
-            category=self._filter_category.value or ALL_CATEGORY,
-        )
+        filtered = filter_transactions(filtered, **self._filter_kwargs())
         filtered.sort(key=lambda tx: tx.get("date", ""), reverse=True)
         return filtered
 
     def _has_active_filters(self) -> bool:
-        return has_active_filters(
-            period=self._filter_period.value or "all",
-            account_id=self._filter_account.value,
-            tx_type=self._filter_type.value or "all",
-            category=self._filter_category.value or ALL_CATEGORY,
-        )
+        return has_active_filters(**self._filter_kwargs())
+
+    def _reset_filters(self, _event=None) -> None:
+        """Вернуть все фильтры к «Все» (2.188)."""
+        self._filter_period.value = "all"
+        self._filter_account.value = "all"
+        self._filter_type.value = "all"
+        self._filter_category.value = ALL_CATEGORY
+        self._filter_source.value = "all"
+        self._apply_filters()
 
     def _rebuild_list(self):
         self._tx_list.controls.clear()
