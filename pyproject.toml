@@ -3,11 +3,41 @@ name = "mymoney"
 version = "0.1.0"
 description = "MyMoney — Flet desktop client for income/expenses tracking"
 requires-python = ">= 3.12"
+dependencies = [
+    "flet==1.0.3",
+    "flet-charts==1.0.3",
+    "fpdf2==2.8.5",
+    "httpx>=0.25.0",
+    "pydantic==2.13.4",
+    "pydantic-settings>=2.0",
+    "myspace-shared",
+]
 
 # [tool.ruff] удалён (6.1): единая конфигурация ruff живёт в ../ruff.toml корня монорепозитория.
+
+[tool.flet]
+# bundle id = org + product: com.myspace.mymoney
+org = "com.myspace"
+product = "MyMoney"
+company = "MySpace"
+copyright = "Copyright (C) 2026 by MySpace"
 
 # Deep-link OAuth (3.9): мобильная сборка открывает myspace://auth?action=...
 # (одноразовый код 120с → обмен на JWT); десктоп использует loopback как раньше.
 [tool.flet.deep_linking]
 scheme = "myspace"
 host = "money"
+
+[tool.flet.android]
+# Android-сборка ставит MySpaceShared из локальной рабочей копии, а не из GitHub HEAD.
+dev_packages = { myspace-shared = "../MySpaceShared" }
+
+[tool.flet.flutter.pubspec.dependency_overrides]
+# Android-only: Flet 1.0.3 пинит jni 1.0.0, shared_preferences_android 2.5.3 требует ^1.1.0,
+# а свежий jni_flutter 1.1.1 — ^1.3.0.
+jni = "1.3.0"
+
+[tool.flet.app]
+path = "."
+# .env (BACKEND_URL на Pi + OAuth client id) нужен внутри APK: по умолчанию flet его исключает.
+include = [".env"]
