@@ -1,113 +1,98 @@
 # MyMoney — учёт доходов и расходов
 
-Flet-клиент (Desktop) для управления личными финансами: доходы, расходы,
-переводы между счетами, запланированные транзакции. Подключается к
-[MySpaceServer](../MySpaceServer/) через REST API или работает автономно
-с локальными JSON-файлами.
+Домашняя бухгалтерия MySpace: счета, операции, план, категории, бюджеты и аналитика.
+Единый источник истины — бэкенд [`MySpaceServer`](https://github.com/dima203/MySpaceServer)
+(REST `/api/v1/`, JWT, sync API).
 
-```
-┌──────────────┐     REST (JWT)     ┌─────────────┐
-│   MyMoney    │ ◄────────────────► │ MySpaceServer│
-│  Flet-клиент │                    │  Django API  │
-└──────────────┘                    └─────────────┘
-        │
-        │  fallback (офлайн)
-        ▼
-   JSON-файлы (resource.json, storage.json, ...)
-```
+Актуальное поколение клиента — Flutter/Dart (v3): мобильное приложение
+`mobile/apps/mymoney` и веб-модуль `/money` в `mobile/apps/web_shell`. Flet-клиент в этом
+репозитории — предыдущее поколение (legacy): в нём реализованы более широкие сценарии,
+новые клиентские функции пишутся только во Flutter/web.
 
 ## Возможности
 
-- Управление счетами (кошельки, карты, вкладки) в разных валютах
-- Транзакции: доходы, расходы, переводы между счетами
-- Запланированные транзакции
-- Конвертация валют через внутренний банк
-- Два режима работы: серверный (REST API) и автономный (JSON-файлы)
-- Авторизация по JWT-токену
+**Flutter / web v3 (`mobile/apps/mymoney`, `/money`):**
+
+- счета: создание, редактирование, удаление, группа, тип, валюта, накопительный признак, балансы;
+- операции: доход, расход, перевод между счетами, список и итоги периода, скрытие технических
+  OKX-операций с переключателем;
+- план: повторяющиеся/будущие операции, создание/правка/удаление;
+- категории: пользовательский словарь, вид, цвет, архив;
+- аналитика: расширенный экран из 6 блоков (2.272);
+- local-first: локальный профиль без обязательного входа, Drift/SQLite, outbox и sync API,
+  конфликт-центр, настройки аккаунта/синхронизации.
+
+**Flet legacy (`MyMoney/`):**
+
+- счета и операции с переводами, плановые операции, «бюджеты» (конверты месяца, цели
+  накоплений, шаблоны), категории, аналитика с PDF-отчётом;
+- фильтры/поиск операций, CSV экспорт/импорт, массовая разметка OKX-категорий, связывание
+  переводов, кросс-планы из задач/событий;
+- офлайн-кэш JSON и очередь `PendingStore` с remap временных PK;
+- общие настройки (профиль, базовая валюта, тема/акцент), палитра `Ctrl+K`, уведомления.
+
+Часть разделов Flet ещё не перенесена во Flutter/web (бюджеты, фильтры/CSV, «Провести» план,
+кросс-планы, общие настройки и др.) — актуальная матрица и задачи:
+[`docs/agent/web-parity.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/web-parity.md).
+
+## Стек
+
+- **v3:** Flutter 3.22.0 / Dart 3.4.0, пакеты `myspace_core`, `myspace_api`, `myspace_data`,
+  `myspace_auth`, `myspace_platform`, `myspace_ui` из `mobile/packages/`; Drift/SQLite, sync API.
+- **Legacy Flet:** Python 3.12, Flet 1.0.3, flet-charts 1.0.3, fpdf2, httpx, pydantic-settings,
+  общая библиотека `MySpaceShared` (editable из корня монорепо).
+- **Бэкенд:** Django/DRF (`/api/v1/accounts/`, `/transactions/`, `/categories/`, `/envelopes/`,
+  `/goals/`, `/budget-templates/`, `/sync/*`, `/interactions/*`).
+
+## Запуск и проверки
+
+Окружение v3 и Flet — единое: см.
+[`docs/agent/commands.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/commands.md).
+
+```bash
+# Flutter/web v3 (из mobile/)
+dart pub get
+dart run melos bootstrap
+dart run tool/check.dart analyze
+dart run tool/check.dart test
+
+cd apps/mymoney
+flutter pub get
+flutter run
+flutter build apk --debug
+```
+
+```bash
+# Legacy Flet (из каталога MyMoney; используется корневой .venv монорепо)
+..\.venv\Scripts\python.exe main.py
+..\.venv\Scripts\python.exe -m pytest -q
+..\.venv\Scripts\ruff.exe check . && ..\.venv\Scripts\ruff.exe format --check .
+```
+
+Настройки legacy-клиента читаются из `MyMoney/.env` (шаблон — `.env.example`), общий JWT-стор —
+`~/.myspace/tokens.json`. Тесты legacy-клиента — в `test/`; актуальные счётчики — в
+[`docs/agent/testing.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/testing.md).
 
 ## Структура
 
 ```
 MyMoney/
-├── main.py                  # Точка входа
-├── core/                    # Доменная логика
-│   ├── account.py           # Account (счёт с балансом)
-│   ├── storage.py           # Storage (абстракция хранилища)
-│   ├── transaction.py       # Transaction, Income, Expense, Transfer
-│   ├── planned_transaction.py  # Запланированные транзакции
-│   ├── resource.py          # Resource (валюта/ресурс)
-│   ├── money.py             # Money (сумма + валюта)
-│   └── exchange.py          # Bank (обмен валют)
-├── database/                # Абстрактный слой БД
-│   ├── abstract_base.py     # ABC: load/add/update/delete
-│   ├── server_base.py       # REST-клиент (requests + JWT)
-│   ├── json_base.py         # Локальные JSON-файлы
-│   ├── sql_base.py          # SQLite
-│   └── none_base.py         # Заглушка (офлайн)
-├── dataview/                # Представления данных (DatabaseView)
-├── application/             # Flet Desktop UI (главный оркестратор, views, components)
-├── auth/                    # Авторизация (Google OAuth)
-├── test/                    # Тесты (pytest)
-├── requirements.txt
-└── pyproject.toml           # Конфигурация ruff
+├── main.py                  # точка входа Flet
+├── core/                    # домен: счета, транзакции, деньги, бюджеты, цели, конверты
+├── database/                # offline-слой и очереди
+├── dataview/                # представления данных (legacy dataview-слой)
+├── application/             # Flet UI: экраны, компоненты, planned/undo, аналитика
+├── auth/                    # Google OAuth
+├── test/                    # pytest
+└── tools/                   # скриншоты/манифест
 ```
 
-## Доменная модель
+## Документация
 
-- **Account** — счёт (кошелёк, карта) с балансом в определённой валюте
-- **Resource** — тип ресурса (валюта): BTC, USD, RUB и др.
-- **Transaction** — транзакция (доход/расход/перевод), привязана к счёту
-- **PlannedTransaction** — запланированная транзакция
-- **Money** — сумма + валюта (值对象)
-- **Bank** — обменник валют
-
-## Запуск (разработка)
-
-```bash
-cd MyMoney
-python -m venv .venv && .venv\Scripts\activate   # Windows
-pip install -r requirements.txt
-python main.py
-```
-
-### Режимы работы
-
-Приложение автоматически определяет доступность сервера в локальной сети
-(порт 8000). Если сервер найден — используется REST API с JWT-авторизацией.
-Если сервер недоступен — данные берутся из локальных JSON-файлов.
-
-## Тесты
-
-```bash
-python -m pytest
-```
-
-## Линтинг
-
-```bash
-ruff check .
-ruff format .
-```
-
-## Зависимости
-
-- Python 3.12+
-- Flet 0.28.3
-- requests (REST-клиент)
-- pytest, mock (тесты)
-- ruff (линтинг)
-
-## Интеграция с MySpaceServer
-
-При подключении к бэкенду приложение использует эндпоинты:
-
-| Эндпоинт | Назначение |
-|----------|-----------|
-| `POST /api/token/` | Получение JWT-токена |
-| `GET /api/resource_types` | Список типов ресурсов (валют) |
-| `GET /api/storages` | Список счетов |
-| `GET/POST /api/transactions` | Транзакции |
-| `GET/POST /api/planned_transactions` | Запланированные транзакции |
-
-> **Примечание**: API-маршруты MyMoney могут отличаться от текущей версии
-> MySpaceServer (`/api/v1/...`). Планируется унификация API.
+- Продуктовый бриф: [`docs/apps/MyMoney.md`](https://github.com/dima203/MySpace/blob/main/docs/apps/MyMoney.md)
+- Flutter-приложение: [`mobile/apps/mymoney/README.md`](https://github.com/dima203/MySpace/blob/main/mobile/apps/mymoney/README.md)
+- Правила Flutter-монорепо: [`docs/agent/flutter.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/flutter.md)
+- Веб-шелл: [`docs/agent/web-shell.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/web-shell.md)
+- Offline-first: [`docs/agent/offline.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/offline.md)
+- REST API и контракт: [`docs/agent/server-api.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/server-api.md)
+- Паритет с Flet: [`docs/agent/web-parity.md`](https://github.com/dima203/MySpace/blob/main/docs/agent/web-parity.md)
